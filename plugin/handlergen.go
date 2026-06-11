@@ -42,7 +42,7 @@ func (p *OrmPlugin) generateAccountIdWhereClause() {
 	p.P(`val = val.Elem()`)
 	p.P(`}`)
 	p.P(`if val.FieldByName("ProjectID").IsValid(){`)
-	p.P(`projectID, _ := `, p.Import(projectAuthImport), `.GetProjectID(ctx, nil)`)
+	p.P(`projectID, _ := `, p.Import(authImport), `.GetProjectID(ctx, nil)`)
 	p.P(`db = db.Where(map[string]interface{}{"project_id": projectID})`)
 	p.P(`}`)
 }
@@ -508,7 +508,7 @@ func (p *OrmPlugin) generateDeleteSetHandler(message *generator.Descriptor) {
 		p.P(`val = val.Elem()`)
 		p.P(`}`)
 		p.P(`if val.FieldByName("ProjectID").IsValid(){`)
-		p.P(`projectID, _ := `, p.Import(projectAuthImport), `.GetProjectID(ctx, nil)`)
+		p.P(`projectID, _ := `, p.Import(authImport), `.GetProjectID(ctx, nil)`)
 		p.P(`err = db.Where("account_id = ? AND project_id = ? AND `, jgorm.ToDBName(pkName), ` in (?)", acctId, projectID, keys).Delete(&`, ormable.Name, `{}).Error`)
 		p.P(`} else {`)
 		p.P(`err = db.Where("account_id = ? AND `, jgorm.ToDBName(pkName), ` in (?)", acctId, keys).Delete(&`, ormable.Name, `{}).Error`)
