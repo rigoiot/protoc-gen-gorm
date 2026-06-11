@@ -631,9 +631,9 @@ func (p *OrmPlugin) generateConvertFunctions(message *generator.Descriptor) {
 		p.P(`if val.Kind() == `, p.Import(reflectImport), `.Ptr {`)
 		p.P(`val = val.Elem()`)
 		p.P(`}`)
-		p.P(`if val.FieldByName("AppCode").IsValid(){`)
-		p.P(`appCode, _ := `, p.Import(authImport), `.GetAppCode(ctx, nil)`)
-		p.P(`ormStr := fmt.Sprintf("{\"appCode\": \"%s\"}",appCode)`)
+		p.P(`if val.FieldByName("ProjectID").IsValid(){`)
+		p.P(`projectID, _ := `, p.Import(authImport), `.GetProjectID(ctx, nil)`)
+		p.P(`ormStr := fmt.Sprintf("{\"projectID\": \"%s\"}",projectID)`)
 		p.P(p.Import(jsonImport), `.Unmarshal([]byte(ormStr), &to)`)
 		p.P(`}`)
 
@@ -651,7 +651,7 @@ func (p *OrmPlugin) generateConvertFunctions(message *generator.Descriptor) {
 	p.P(`}`)
 	for _, field := range message.GetField() {
 		// Checking if field is skipped
-		if getFieldOptions(field).GetDrop() || (getMessageOptions(message).GetMultiAccount() && generator.CamelCase(field.GetName()) == "AppCode") ||
+		if getFieldOptions(field).GetDrop() || (getMessageOptions(message).GetMultiAccount() && generator.CamelCase(field.GetName()) == "ProjectID") ||
 			(getMessageOptions(message).GetMultiAccount() && generator.CamelCase(field.GetName()) == "AccountId") {
 			continue
 		}
