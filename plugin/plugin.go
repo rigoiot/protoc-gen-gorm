@@ -217,6 +217,7 @@ func (p *OrmPlugin) Generate(file *generator.FileDescriptor) {
 	}
 }
 
+// parseBasicFields 解析消息字段，并补充启用的数据隔离字段。
 func (p *OrmPlugin) parseBasicFields(msg *generator.Descriptor) {
 	typeName := p.getMsgName(msg)
 	ormable := p.getOrmable(typeName)
@@ -340,20 +341,15 @@ func (p *OrmPlugin) parseBasicFields(msg *generator.Descriptor) {
 		}
 		ormable.Fields[fieldName] = f
 	}
-	if getMessageOptions(msg).GetMultiAccount() {
-		fieldType := fmt.Sprintf("%s.UUID", p.Import(uuidImport))
-		notNull := true
-		tag := &gorm.GormTag{
-			NotNull: &notNull,
-		}
-		if accID, ok := ormable.Fields["AccountId"]; !ok {
-			ormable.Fields["AccountId"] = &Field{Type: fieldType,
-				Package: uuidImport, GormFieldOptions: &gorm.GormFieldOptions{Tag: tagWithType(tag, "uuid")}}
-		} else {
-			if accID.Type != fieldType {
-				p.Fail("Cannot include AccountId field into", ormable.Name, "as it already exists there with a different type.")
-			}
-		}
+	options := getMessageOptions(msg)
+	if options.GetMultiAccount() {
+		p.addScopeUUIDField(ormable, "AccountId")
+	}
+	if options.GetMultiApp() {
+		p.addScopeStringField(ormable, "AppCode")
+	}
+	if options.GetMultiProject() {
+		p.addScopeUUIDField(ormable, "ProjectID")
 	}
 	for _, field := range getMessageOptions(msg).GetInclude() {
 		fieldName := generator.CamelCase(field.GetName())
@@ -362,6 +358,30 @@ func (p *OrmPlugin) parseBasicFields(msg *generator.Descriptor) {
 		} else {
 			p.Fail("Cannot include", fieldName, "field into", ormable.Name, "as it aready exists there.")
 		}
+	}
+}
+
+// addScopeUUIDField 为数据隔离补充非空 UUID 字段，并校验已有字段类型。
+func (p *OrmPlugin) addScopeUUIDField(ormable *OrmableType, fieldName string) {
+	fieldType := fmt.Sprintf("%s.UUID", p.Import(uuidImport))
+	notNull := true
+	tag := &gorm.GormTag{NotNull: &notNull}
+	if field, ok := ormable.Fields[fieldName]; !ok {
+		ormable.Fields[fieldName] = &Field{Type: fieldType,
+			Package: uuidImport, GormFieldOptions: &gorm.GormFieldOptions{Tag: tagWithType(tag, "uuid")}}
+	} else if field.Type != fieldType {
+		p.Fail("Cannot include", fieldName, "field into", ormable.Name, "as it already exists there with a different type.")
+	}
+}
+
+// addScopeStringField 为数据隔离补充非空字符串字段，并校验已有字段类型。
+func (p *OrmPlugin) addScopeStringField(ormable *OrmableType, fieldName string) {
+	notNull := true
+	tag := &gorm.GormTag{NotNull: &notNull}
+	if field, ok := ormable.Fields[fieldName]; !ok {
+		ormable.Fields[fieldName] = &Field{Type: "string", GormFieldOptions: &gorm.GormFieldOptions{Tag: tag}}
+	} else if field.Type != "string" {
+		p.Fail("Cannot include", fieldName, "field into", ormable.Name, "as it already exists there with a different type.")
 	}
 }
 
@@ -614,7 +634,7 @@ func (p *OrmPlugin) generateTableNameFunction(message *generator.Descriptor) {
 	p.P(`}`)
 }
 
-// generateMapFunctions creates the converter functions
+// generateConvertFunctions 生成 protobuf 与 ORM 对象之间的转换方法。
 func (p *OrmPlugin) generateConvertFunctions(message *generator.Descriptor) {
 	typeName := p.TypeName(message)
 	ormable := p.getOrmable(generator.CamelCaseSlice(message.TypeName()))
@@ -626,17 +646,24 @@ func (p *OrmPlugin) generateConvertFunctions(message *generator.Descriptor) {
 	p.P(`to := `, typeName, `ORM{}`)
 	p.P(`var err error`)
 
-	if getMessageOptions(message).GetMultiAccount() {
-		p.P(`val := `, p.Import(reflectImport), `.ValueOf(to)`)
-		p.P(`if val.Kind() == `, p.Import(reflectImport), `.Ptr {`)
-		p.P(`val = val.Elem()`)
+	options := getMessageOptions(message)
+	if options.GetMultiProject() {
+		p.P(`projectID, err := `, p.Import(authImport), `.GetProjectID(ctx, nil)`)
+		p.P(`if err != nil {`)
+		p.P(`return to, err`)
 		p.P(`}`)
-		p.P(`if val.FieldByName("ProjectID").IsValid(){`)
-		p.P(`projectID, _ := `, p.Import(authImport), `.GetProjectID(ctx, nil)`)
-		p.P(`ormStr := fmt.Sprintf("{\"projectID\": \"%s\"}",projectID)`)
-		p.P(p.Import(jsonImport), `.Unmarshal([]byte(ormStr), &to)`)
-		p.P(`}`)
+		p.P(`to.ProjectID = projectID`)
+	}
 
+	if options.GetMultiApp() {
+		p.P(`appCode, err := `, p.Import(authImport), `.GetAppCode(ctx, nil)`)
+		p.P(`if err != nil {`)
+		p.P(`return to, err`)
+		p.P(`}`)
+		p.P(`to.AppCode = appCode`)
+	}
+
+	if options.GetMultiAccount() {
 		p.P("accountId, err := ", p.Import(authImport), ".GetAccountID(ctx, nil)")
 		p.P("if err != nil {")
 		p.P("return to, err")
@@ -651,8 +678,9 @@ func (p *OrmPlugin) generateConvertFunctions(message *generator.Descriptor) {
 	p.P(`}`)
 	for _, field := range message.GetField() {
 		// Checking if field is skipped
-		if getFieldOptions(field).GetDrop() || (getMessageOptions(message).GetMultiAccount() && generator.CamelCase(field.GetName()) == "ProjectID") ||
-			(getMessageOptions(message).GetMultiAccount() && generator.CamelCase(field.GetName()) == "AccountId") {
+		if getFieldOptions(field).GetDrop() || (options.GetMultiProject() && generator.CamelCase(field.GetName()) == "ProjectID") ||
+			(options.GetMultiApp() && generator.CamelCase(field.GetName()) == "AppCode") ||
+			(options.GetMultiAccount() && generator.CamelCase(field.GetName()) == "AccountId") {
 			continue
 		}
 		ofield := ormable.Fields[generator.CamelCase(field.GetName())]

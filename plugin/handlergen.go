@@ -30,21 +30,30 @@ func (p *OrmPlugin) generateDefaultHandlers(file *generator.FileDescriptor) {
 	}
 }
 
-func (p *OrmPlugin) generateAccountIdWhereClause() {
-	p.P(`accountID, err := `, p.Import(authImport), `.GetAccountID(ctx, nil)`)
-	p.P(`if err != nil {`)
-	p.P(`return nil, err`)
-	p.P(`}`)
-	p.P(`db = db.Where(map[string]interface{}{"account_id": accountID})`)
-
-	p.P(`val := `, p.Import(reflectImport), `.ValueOf(ormObj)`)
-	p.P(`if val.Kind() == `, p.Import(reflectImport), `.Ptr {`)
-	p.P(`val = val.Elem()`)
-	p.P(`}`)
-	p.P(`if val.FieldByName("ProjectID").IsValid(){`)
-	p.P(`projectID, _ := `, p.Import(authImport), `.GetProjectID(ctx, nil)`)
-	p.P(`db = db.Where(map[string]interface{}{"project_id": projectID})`)
-	p.P(`}`)
+// generateScopeWhereClauses 根据消息 option 生成数据隔离查询条件。
+func (p *OrmPlugin) generateScopeWhereClauses(message *generator.Descriptor) {
+	options := getMessageOptions(message)
+	if options.GetMultiAccount() {
+		p.P(`accountID, err := `, p.Import(authImport), `.GetAccountID(ctx, nil)`)
+		p.P(`if err != nil {`)
+		p.P(`return nil, err`)
+		p.P(`}`)
+		p.P(`db = db.Where(map[string]interface{}{"account_id": accountID})`)
+	}
+	if options.GetMultiApp() {
+		p.P(`appCode, err := `, p.Import(authImport), `.GetAppCode(ctx, nil)`)
+		p.P(`if err != nil {`)
+		p.P(`return nil, err`)
+		p.P(`}`)
+		p.P(`db = db.Where(map[string]interface{}{"app_code": appCode})`)
+	}
+	if options.GetMultiProject() {
+		p.P(`projectID, err := `, p.Import(authImport), `.GetProjectID(ctx, nil)`)
+		p.P(`if err != nil {`)
+		p.P(`return nil, err`)
+		p.P(`}`)
+		p.P(`db = db.Where(map[string]interface{}{"project_id": projectID})`)
+	}
 }
 
 func (p *OrmPlugin) generateBeforeHookDef(orm *OrmableType, method string) {
@@ -465,6 +474,7 @@ func (p *OrmPlugin) generateAfterDeleteHookCall(orm *OrmableType) {
 	p.P(`}`)
 }
 
+// generateDeleteSetHandler 生成批量删除处理方法及其数据隔离条件。
 func (p *OrmPlugin) generateDeleteSetHandler(message *generator.Descriptor) {
 	typeName := p.TypeName(message)
 	p.P(`func DefaultDelete`, typeName, `Set(ctx context.Context, in []*`,
@@ -496,29 +506,34 @@ func (p *OrmPlugin) generateDeleteSetHandler(message *generator.Descriptor) {
 	p.P(`}`)
 	p.generateBeforeDeleteSetHookCall(ormable)
 
-	if getMessageOptions(message).GetMultiAccount() {
-		p.P(`acctId, err := `, p.Import(authImport), `.GetAccountID(ctx, nil)`)
+	p.P(`whereClause := "`, jgorm.ToDBName(pkName), ` in (?)"`)
+	p.P(`args := []interface{}{keys}`)
+	options := getMessageOptions(message)
+	if options.GetMultiAccount() {
+		p.P(`accountID, err := `, p.Import(authImport), `.GetAccountID(ctx, nil)`)
 		p.P(`if err != nil {`)
 		p.P(`return err`)
 		p.P(`}`)
-
-		p.P(`if len(in)>0 {`)
-		p.P(`val := `, p.Import(reflectImport), `.ValueOf(in[0])`)
-		p.P(`if val.Kind() == `, p.Import(reflectImport), `.Ptr {`)
-		p.P(`val = val.Elem()`)
-		p.P(`}`)
-		p.P(`if val.FieldByName("ProjectID").IsValid(){`)
-		p.P(`projectID, _ := `, p.Import(authImport), `.GetProjectID(ctx, nil)`)
-		p.P(`err = db.Where("account_id = ? AND project_id = ? AND `, jgorm.ToDBName(pkName), ` in (?)", acctId, projectID, keys).Delete(&`, ormable.Name, `{}).Error`)
-		p.P(`} else {`)
-		p.P(`err = db.Where("account_id = ? AND `, jgorm.ToDBName(pkName), ` in (?)", acctId, keys).Delete(&`, ormable.Name, `{}).Error`)
-		p.P(`}`)
-		p.P(`} else {`)
-		p.P(`err = db.Where("account_id = ? AND `, jgorm.ToDBName(pkName), ` in (?)", acctId, keys).Delete(&`, ormable.Name, `{}).Error`)
-		p.P(`}`)
-	} else {
-		p.P(`err = db.Where("`, jgorm.ToDBName(pkName), ` in (?)", keys).Delete(&`, ormable.Name, `{}).Error`)
+		p.P(`whereClause = "account_id = ? AND " + whereClause`)
+		p.P(`args = append([]interface{}{accountID}, args...)`)
 	}
+	if options.GetMultiApp() {
+		p.P(`appCode, err := `, p.Import(authImport), `.GetAppCode(ctx, nil)`)
+		p.P(`if err != nil {`)
+		p.P(`return err`)
+		p.P(`}`)
+		p.P(`whereClause = "app_code = ? AND " + whereClause`)
+		p.P(`args = append([]interface{}{appCode}, args...)`)
+	}
+	if options.GetMultiProject() {
+		p.P(`projectID, err := `, p.Import(authImport), `.GetProjectID(ctx, nil)`)
+		p.P(`if err != nil {`)
+		p.P(`return err`)
+		p.P(`}`)
+		p.P(`whereClause = "project_id = ? AND " + whereClause`)
+		p.P(`args = append([]interface{}{projectID}, args...)`)
+	}
+	p.P(`err = db.Where(whereClause, args...).Delete(&`, ormable.Name, `{}).Error`)
 	p.P(`if err != nil {`)
 	p.P(`return err`)
 	p.P(`}`)
@@ -719,6 +734,7 @@ func (p *OrmPlugin) generateAfterListHookCall(orm *OrmableType) {
 	p.P(`}`)
 }
 
+// generateStrictUpdateHandler 生成严格更新处理方法及其数据隔离条件。
 func (p *OrmPlugin) generateStrictUpdateHandler(message *generator.Descriptor) {
 	typeName := p.TypeName(message)
 	p.P(`// DefaultStrictUpdate`, typeName, ` clears first level 1:many children and then executes a gorm update call`)
@@ -731,8 +747,9 @@ func (p *OrmPlugin) generateStrictUpdateHandler(message *generator.Descriptor) {
 	p.P(`if err != nil {`)
 	p.P(`return nil, err`)
 	p.P(`}`)
-	if getMessageOptions(message).GetMultiAccount() {
-		p.generateAccountIdWhereClause()
+	options := getMessageOptions(message)
+	if options.GetMultiAccount() || options.GetMultiApp() || options.GetMultiProject() {
+		p.generateScopeWhereClauses(message)
 	}
 	ormable := p.getOrmable(typeName)
 	if p.gateway {

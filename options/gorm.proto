@@ -26,6 +26,8 @@ message GormMessageOptions {
   repeated ExtraField include = 2;
   optional string table = 3;
   optional bool multi_account = 4;
+  optional bool multi_app = 5;
+  optional bool multi_project = 6;
 }
 
 message ExtraField {
